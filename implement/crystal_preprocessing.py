@@ -24,9 +24,17 @@ def preprocess_image(source, output_dir, config):
     output_dir.mkdir(parents=True, exist_ok=True)
     np.save(output_dir / "image.npy", image, allow_pickle=False)
     lab = rgb2lab(image)
-    del image
-    # Preserve the original notebook's SLIC calculation and default color handling.
-    segments = slic(lab, n_segments=config["n_segments"], compactness=config["compactness"], sigma=1, start_label=1)
+    # "lab": original pipeline (slic converts the Lab image a second time; see DEV_LOG, slic-fix).
+    # "rgb": slic gets the RGB image and converts it to Lab once (standard use by default is conversion included).
+    slic_input = config.get("slic_input", "lab")
+    if slic_input == "lab":
+        slic_image = lab
+    elif slic_input == "rgb":
+        slic_image = image
+    else:
+        raise ValueError(f"slic_input must be 'lab' or 'rgb', not {slic_input!r}")
+    segments = slic(slic_image, n_segments=config["n_segments"], compactness=config["compactness"], sigma=1, start_label=1)
+    del image, slic_image
     labels = np.unique(segments)
     means = np.empty((len(labels), 3), dtype=np.float64)
     for index, label in enumerate(labels):

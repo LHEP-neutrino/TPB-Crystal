@@ -108,6 +108,7 @@ def train_stage1_rf(project_root, run_dir, training_csv, test_size=0.25, n_estim
                'gmm_probability_cut': settings['probability_cut'], 'groups': settings['groups'],
                'label_map': {int(k): v for k, v in settings['label_map'].items()}, 'name_map': name_map,
                'edge_threshold': 0.05, 'n_segments': config['n_segments'], 'compactness': config['compactness'],
+               'slic_input': config.get('slic_input', 'lab'), #addded by lk (lab for old ones, rgb for new)
                'crop': config['crop'], 'reference_mean': np.array(reference['reference_mean'], dtype=np.float64),
                'feature_calculation': FEATURE_CALCULATION, 'lab_corrections': np.array(corrections), 'evaluation': metrics, 'task': task}
     joblib.dump(package, output_dir / task.get('model_file', 'rf_step1.pkl'))
