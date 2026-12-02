@@ -5,12 +5,19 @@ Environment: `crystal_forge` (see REPRO_LOG.md).
 Rule: one change per branch; new run folders `dev_<topic>_NNN`; never overwrite baseline runs.
 
 ## Baseline reference numbers
-| Check | Baseline |
-|---|---|
-| Superpixels old/pl09 (8 images) | 248 / 242 / 245 / 251 / 242 / 250 / 248 / 238 |
-| Training: eligible SP / accuracy / macro F1 | 37,602 / 0.765 / 0.650 |
-| Main Cell 13: fine / elong / plate / empty | 89.85 / 114.77 / 159.34 / 41.64 |
-| Main Cell 13: R² / RMSE / LOO-RMSE | 0.505 / 29.08 / 30.47 |
+Two references: the **reproduction baseline** (Koharu's state) and, since 2026-12-02, the **development baseline** (with the SLIC fix), against which new experiments are compared (see "Decision" under slic-fix).
+
+| Check | Reproduction baseline | Development baseline (slic-fix) |
+|---|---|---|
+| Code / tag | `repro-baseline` | `slic-baseline` (after merge into `develop`) |
+| SLIC setting | lab (double conversion), compactness 10 | `"slic_input": "rgb"`, compactness 20 |
+| Run folders | `step1_repro_LK_001`, `repro_001`, `analysis_LK_repro_001` | `training/output/dev_slic_001`, `implement/outputs/dev_slic_001` (coverage unchanged: `analysis_LK_repro_001`) |
+| Superpixels old/pl09 (8 images) | 248 / 242 / 245 / 251 / 242 / 250 / 248 / 238 | 280 / 288 / 275 / 268 / 268 / 277 / 278 / 279 |
+| Training: eligible SP / accuracy | 37,602 / 0.765 | 40,684 / 0.764 |
+| Training: macro F1 5 classes / 4 classes (without 'other') | 0.650 / 0.729 | 0.584 / 0.730 |
+| Main Cell 13: fine / elong / plate / empty | 89.85 / 114.77 / 159.34 / 41.64 | 89.97 / 115.01 / 159.98 / 42.86 |
+| Main Cell 13: R² / RMSE / LOO-RMSE | 0.505 / 29.08 / 30.47 | 0.467 / 30.17 / 30.95 |
+| Main Cell 14: R² / RMSE / LOO-RMSE | 0.500 / 29.22 / 31.28 | 0.460 / 30.38 / 31.63 |
 
 ## Changes
 | Date | Branch | Change | Run folders | Result vs. baseline | Status |
@@ -115,3 +122,13 @@ Rule: one change per branch; new run folders `dev_<topic>_NNN`; never overwrite 
   (± = LOO half-range: coefficient sensitivity to leaving out one plate, "not a prediction interval".)
 - **Elongated LOO half-range 16.5 → 2.8 is not more precision.** new/pl15 is 100 \% elongated (all images, both runs) with yield 115, so it pins c_elong ≈ 115. Baseline: without new/pl15 no other nearly pure elongated plate (old/pl21 73 \%, old/pl22 70 \%, …, several with low yields) → c_elong drops to 81.8. slic-fix: through the vote old/pl21 and old/pl22 became ~96 \% elongated → without new/pl15 c_elong only moves to 120.5. These nearly pure elongated plates have yields 80 (old/pl22), 115 (new/pl15) and 155 (old/pl21), so elongated has no consistent link to yield. Coefficients look round (≈ 90 / 115 / 160) because nearly pure plates pin them and yields are measured in steps of 5.
 - **Conclusion slic-fix:** the fix is methodically correct (SLIC sees real colours; borders follow brightness regions; compactness now meaningful) and neutral for the RF, but it **does not improve the photon fit** (LOO-RMSE +0.5, within what a few flipped clusters cause). Larger findings: (1) the **majority vote** makes the class areas unstable (small upstream changes flip whole clusters, e.g. old/pl21/pl22 by 20+ pp); (2) the coefficients are **dominated by a few nearly pure plates** (new/pl15 alone fixes elongated). Natural next topics: majority vote (no vote / minimum share / soft fractions) and robustness of the fit to single plates.
+
+#### Decision (2026-12-02)
+- **Continue with the SLIC fix** (`"slic_input": "rgb"`, compactness 20) as the basis for further development, although it does not improve the photon fit.
+- Reasons: methodically correct (SLIC segments real colours; `compactness` meaningful again); neutral for the RF (4-class macro F1 0.729 → 0.730); fit within the range a few flipped majority-vote clusters cause (LOO-RMSE 30.47 → 30.95). Keeping a known error because it happens to fit slightly better would be hard to justify.
+- Consequences:
+  - New experiments are compared against the **development baseline** (table at the top); the reproduction baseline stays the reference for Koharu's state.
+  - New runs set `"compactness": 20.0, "slic_input": "rgb"` in Cell 1 (copy from the `_dev` notebooks). Code default stays `"lab"`, so old runs remain reproducible.
+  - Labels for later **superpixel** changes are always transferred from the original baseline `step1_repro_LK_001` (Koharu's labels), never chained from a transferred run. Experiments that keep the superpixels (e.g. majority vote) reuse the `dev_slic_001` labels directly.
+  - Reversible at any time: `"slic_input": "lab"` + compactness 10 per run; baseline runs untouched; tag `repro-baseline`.
+- Next: merge `slic-fix` into `develop`, tag `slic-baseline`. Then: majority vote (no vote / minimum share / soft fractions), compared against the development baseline. Possibly discuss with the supervisor whether the fix becomes the standard.
