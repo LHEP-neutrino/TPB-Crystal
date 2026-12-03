@@ -28,6 +28,8 @@ Two references: the **reproduction baseline** (Koharu's state) and, since 2026-1
 | 2026-12-02 | slic-fix | Step 3: new run (rgb, m 20; Cells 1–5) + label transfer from baseline by pixel overlap (`training/training_transfer.py`; replaces Cells 6–11) | training/output/dev_slic_001 | 45,365 SP; 40,684 usable (89.7 \%) vs. baseline 37,602 (91.2 \%); class shares within 2 points | done |
 | 2026-12-02 | slic-fix | Step 4: retrain RF on transferred labels (Cells 12–16 of the `_dev` notebook; Cell 17 skipped, no training GMMs; Cell 18 pending) | training/output/dev_slic_001 | accuracy 0.764 (baseline 0.765); macro F1 4 classes 0.730 (0.729); 5 classes 0.584 (0.650, driven by 1 'other' test SP); Cell 18 export done | done |
 | 2026-12-02 | slic-fix | Step 5: production + photon fit with new superpixels and new RF (`implement/superpixel_RF_GMM_implement_refactored_dev.ipynb`, Cells 1–15) | implement/outputs/dev_slic_001 | coefficients practically unchanged; fit slightly worse: R² 0.505 → 0.467, LOO-RMSE 30.47 → 30.95 (with coverage 31.28 → 31.63) | done |
+| 2026-12-03 | colour-correction | Plan: compare per-image colour correction (C0) with none (C1) and background-only (C3) | – | C3 dropped (no common background); C1 and per-day C2' tested as quick RF tests | done |
+| 2026-12-03 | colour-correction | Quick tests (no pipeline change; `dev/colour_corr_1_LK.ipynb`): RF retrained on C0 / C1 / C2' features of `training/output/dev_slic_001` | – | random splits: C0 0.763, C1 0.777, C2' 0.777; unseen days: C0 **0.621**, C1 0.598, C2' 0.598 (macro F1, 4 classes) → **keep C0** | done |
 
 ## Notes per change
 ### slic-fix
@@ -132,3 +134,62 @@ Two references: the **reproduction baseline** (Koharu's state) and, since 2026-1
   - Labels for later **superpixel** changes are always transferred from the original baseline `step1_repro_LK_001` (Koharu's labels), never chained from a transferred run. Experiments that keep the superpixels (e.g. majority vote) reuse the `dev_slic_001` labels directly.
   - Reversible at any time: `"slic_input": "lab"` + compactness 10 per run; baseline runs untouched; tag `repro-baseline`.
 - Next: merge `slic-fix` into `develop`, tag `slic-baseline`. Then: majority vote (no vote / minimum share / soft fractions), compared against the development baseline. Possibly discuss with the supervisor whether the fix becomes the standard.
+
+### colour-correction
+- **Why:** open question 2b. The per-image correction shifts each image so that the mean of its superpixel Lab means equals the reference (L 55.5, a −31.4, b 32.6). That mean depends on the image's **content**, not only on lighting: on old/pl09 (8 images within 6 min, same light) mostly-fine images get ΔL +3.3 / +1.6, plate-dominated ones −0.7 … −1.7. L, a, b are the RF's most important features (≈ 27 \%), so colour features partly measure the rest of the image.
+- **How it works now** (code read 2026-12-02): Cell 4 (`run_color_correction`, `implement/crystal_preprocessing.py`): correction = reference − unweighted mean of the image's superpixel Lab means. Cell 5 (`calculate_image_features`, `implement/crystal_features.py`): the shift is added to the pixel Lab image and **only the features L, a, b** are computed from it; the other 15 features come from the **uncorrected** grey image. SLIC (Cell 3) runs before the correction, so the superpixels do not depend on it.
+- **Variants:**
+  - **C0 per image** (current = development baseline).
+  - **C1 none** (control): raw Lab; shows whether any correction is needed.
+  - **C3 background only** (main candidate): shift computed only from superpixels that look like smooth background, chosen by **texture** (e.g. low variance, high GLCM homogeneity, low edge density), not by colour, to avoid circularity. Needs a fallback for images without background (e.g. new/pl15, fully covered) and a threshold for "background". Caveat: "empty" is not bare surface (image 47/65 finding); if background is a TPB film, its colour may differ physically between plates.
+  - **Dropped: C2 per session.** A session is practically a plate (each plate's images taken within minutes), so a per-session shift would correct each plate as a whole and remove real plate differences, i.e. the signal the photon fit uses.
+- **Steps:** 0 setup (branch `colour-correction` from `develop`, this entry) → 1 analysis (no pipeline change): (a) within a plate (same light), do the corrections follow the image's composition? (b) is the background colour stable within a plate (core assumption of C3)? Session and plate coincide, so lighting changes between sessions cannot be separated from real plate differences → 2 code: setting `colour_correction` in Cell 4 (`"image"` default, `"none"`, `"background"`); test that `"image"` reproduces the development baseline → 3 training per variant (superpixels unchanged, but L, a, b change: rerun transfer from `step1_repro_LK_001` + Cells 12–18; option to recompute only L, a, b in Cell 5) → 4 production per variant (reuse `dev_slic_001` preprocessing/GMM inputs via links; rerun Cells 4–15) → 5 decision + log.
+- **Criteria (decided in advance):** (1) step 1 decides whether a correction is needed at all and whether C3's assumption holds; (2) RF at least as good as the development baseline (4-class macro F1 ≈ 0.730); (3) class areas less dependent on composition (judged before the majority vote, which adds noise); (4) photon fit (LOO-RMSE) as a secondary check.
+- Afterwards: scale question (2d): measure the scale bar on a few ×500 images → µm per pixel.
+
+#### Step 1 result: analysis (2026-12-03, `dev/colour_corr_1_LK.ipynb`, data of `implement/outputs/dev_slic_001`)
+- **1a, does the correction follow content?** Within plates (plate mean subtracted), correlation of ΔL with the RF class shares: fine +0.14, empty −0.09, elongated −0.06, plate-like +0.03, i.e. **not explained by the class shares**. But ΔL varies by up to about −3 … +4.5 between images of the same plate even where class shares are identical (vertical stripe at x = 0: plates with a class at 0 \% or 100 \% in every image). The class shares are a coarse content measure (all-or-nothing after the majority vote; content can differ within a class), so 1a alone cannot decide between illumination changes and content.
+- **1b, is the background stable?** "Background" = smoothest 15 \% of all superpixels by grey-level `Variance` (threshold 0.0032; texture only, no colour). Per plate, std of raw L across images: whole image median 1.21 (mean 1.29, max 2.19); background median **2.71** (mean 5.56, max **39.7**); only 27 of 36 plates have ≥ 2 images with background; median 6 of ~8 images per plate have < 5 background superpixels. Visual check: dense images (old/pl21) have no background, only single artefacts were selected (dark fibre L 18.4; bright spot L 74.6); smooth "empty"-looking images (new/pl01, new/pl13) are almost entirely "background" (255 / 290 SP; background L ≈ image L); bright scratches (old/pl14) L ≈ 74 vs. image 54.
+- **Microscope metadata** (all 299 ×500 JPGs): no standard EXIF camera fields; a proprietary Keyence-type block (`KmsFile`). All decodable setting values are **identical in all 299 images** (incl. magnification 500.0 and constants 12.7, 1.62, 4.27, 1.43 of unknown meaning); only the capture time varies (matches the file name). Format undocumented: whether auto-exposure / auto white balance was active cannot be read; to ask (supervisor / microscope operator).
+
+#### Decision: C3 dropped (2026-12-03)
+- A background correction needs a reference surface present in every image and looking the same under the same light. The images contain none: dense images have no background (only artefacts), smooth images are entirely "background" (C3 = C0 there), and the only bare surface (scratches) is rare and ≈ 19 L brighter than the smooth film. A stricter texture rule would not help: the problem is the images, not the rule.
+
+#### Quick RF tests C0 / C1 / C2' (2026-12-03, no pipeline change)
+- Method: the correction is one constant shift per image and only enters L, a, b, so the uncorrected features = existing features − the image's shift. RF retrained in the scratch notebook with Cell 14's settings (300 trees, `random_state=0`, balanced) on `training/output/dev_slic_001/datasets/stage1_training.csv`. C0 reproduces Cell 14 exactly (accuracy 0.764, macro F1 0.584 / 0.730), so the set-up is valid.
+- **C2' per day** (re-introduced in a new form): one shift per imaging **day** (mean of that day's per-image shifts), not per plate. A day contains many plates (e.g. 63 training images on 08-06), so it corrects the day's tint without one image's content dominating. Day shifts: ΔL −0.26 … +1.18, **Δa −3.64 … +3.90**, Δb −1.46 … +0.61, i.e. days differ mainly in colour cast (a, green–red), not brightness; a is the RF's 2nd most important feature.
+- **Original split (Cell 14's 43 test images):** C1 vs C0: accuracy 0.779 vs 0.764; macro F1 (4) **0.755 vs 0.730**; F1 fine 0.725 vs 0.662, elongated 0.734 vs 0.704, plate-like 0.698 vs 0.691, empty 0.862 vs 0.862; importance L + a + b 0.342 vs 0.284.
+- **Check 1, 5 random image splits** (`GroupShuffleSplit`, seeds 1–5, file-fingerprint groups), macro F1 (4): C0 mean 0.763, C1 0.777, C2' **0.777**; C2' better than C0 in 5 of 5 splits (+0.004 … +0.027), C1 in 4 of 5 (one tie). The variation between splits (C0: 0.746–0.790) is larger than the variant differences.
+- **Check 2, leave one imaging day out** (train on the other days, test on one unseen day), macro F1 (4):
+
+| Test day | Images | C0 | C1 | C2' |
+|---|---|---|---|---|
+| 2026-07-24 | 2 | 0.874 | 0.862 | 0.844 |
+| 2026-07-31 | 27 | 0.827 | 0.853 | 0.860 |
+| 2026-08-05 | 46 | 0.553 | 0.456 | 0.523 |
+| 2026-08-06 | 63 | 0.652 | 0.659 | 0.606 |
+| 2026-08-07 | 28 | 0.444 | 0.432 | 0.429 |
+| **weighted mean** | 166 | **0.621** | 0.598 | 0.598 |
+
+- Interpretation: on days the RF has seen, removing the per-image shift helps (+0.014); on unseen days the per-image correction is the most robust (+0.023). Without it, the RF partly recognises the session by its colour (mainly a), which fails on a new day. Per-image shifting makes colour features relative to the image, removing any global difference (lighting, day tint, coating colour) whatever its source; the price is the content bias. A real trade-off, not a mistake. All variant differences (0.01–0.025) are small compared with the differences between days (0.43–0.86).
+
+#### Decision: keep C0 (2026-12-03)
+- Neither C1 nor C2' beats the per-image correction consistently (small gain on seen days, small loss on unseen days); switching would add complexity without a clear benefit. The content bias of C0 is real but small for the RF: documented, not changed. No code change on this branch.
+
+#### Finding: poor generalisation across imaging days
+- For every variant, macro F1 (4) drops from ≈ 0.77 (random image splits) to ≈ 0.60 on an unseen day (0.43–0.55 on 08-05 and 08-07), much more than any colour-correction effect. The usual random-split evaluation is optimistic: it measures performance on sessions already seen in training. For the current production images this matters less (149 of 151 training images are also production images, same days), but it does for new measurements.
+- Possible causes (not separable with this data): different plates and content per day, label consistency across days (cf. image 47, "empty"), lighting.
+- Consequence: use **leave-one-day-out** as a standard, more honest evaluation for future experiments.
+
+#### Recommendation for future measurements: reference images
+- **Flat-field image** (uniform neutral surface, slightly defocused): corrects uneven illumination (vignetting) pixel by pixel, which a per-image shift cannot.
+- **Grey card / colour target** (known values): per-session correction of brightness and colour cast (e.g. the day-to-day a-shift) from a known target instead of the samples' content, so no content bias.
+- **Uncoated plate of the same substrate**: physical reference for "no TPB"; would help define "empty".
+- How: identical settings to the samples (objective/magnification separately for ×500 and ×2000, lamp intensity, aperture, illumination mode, **manual** exposure, gain and white balance); at the start and end of every session (and in between for long sessions); 3–5 fields of view averaged; no saturation; lossless format (TIFF/PNG) if possible; a short log of date, time and settings. Use the microscope's built-in white balance / shading correction if available, but still take the reference images for traceability.
+
+#### Side finding: what "empty" is (2026-12-03, open question 3b)
+- Found while testing a texture-based background selection (step 1b; smoothest 15 \% of superpixels by grey-level `Variance`, `dev/colour_corr_1_LK.ipynb`).
+- In smooth, "empty"-looking images (e.g. new/pl01 `20260806_130825`, new/pl13 `20260731_101804`) almost the whole image is smooth (255 / 290 superpixels selected): a **smooth film with faint streaks**, raw L ≈ 55 (background L ≈ image L: 56.6 / 56.3 and 54.5 / 54.5).
+- The only clearly **bare surface** seen are bright scratches/stripes where the coating seems to be missing (old/pl14 `20260807_124941`): raw L ≈ 74 vs. image L 54.
+- So the smooth "empty" surface and bare substrate are clearly different (≈ 19 L apart). This supports the reading that Koharu's "empty" (labels 41–44) means a **smooth TPB film without distinct crystals**, not uncoated substrate (cf. image 47/65 finding under slic-fix, and new/pl09 labelled empty although it looks covered).
+- Consequence: "empty" is not "no TPB"; the empty coefficient in the photon fit (≈ 42) describes the yield of this film. Worth confirming physically (e.g. ×2000 images of the scratches and of the film; ask Koharu / supervisor).
